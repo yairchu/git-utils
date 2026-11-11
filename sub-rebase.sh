@@ -8,6 +8,13 @@ DEFAULT_BRANCH=$([ -f "${GIT_FOLDER}"/refs/heads/master ] && echo master || echo
 BASE=${1:-$DEFAULT_BRANCH}
 while true
 do
+    # Stop if all branch commits were dropped by an earlier rebase step.
+    if git merge-base --is-ancestor HEAD "$BASE"
+    then
+        echo "Done: no branch commits remain"
+        exit 0
+    fi
+
     # Find next commit to rebase to
     NEXT_COMMIT=
     COMMON_ANCESTOR=$(git merge-base HEAD "$BASE")

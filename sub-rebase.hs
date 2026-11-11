@@ -21,14 +21,17 @@ opts =
     (O.fullDesc <> O.progDesc "Gradually rebase to handle less merge conflicts at a time")
 
 subRebase :: String -> IO ()
-subRebase base =
-    firstCommitInPathTo base >>=
-    \case
-    Nothing -> putStrLn "Done"
-    Just commit -> do
-        putStrLn ("Rebasing over " <> commit)
-        spawnCommand ("git rebase " <> commit) >>= waitForProcess
-            >>= (`when` subRebase base) . (== ExitSuccess)
+subRebase base = do
+    commits <- readProcess "git" ["rev-list", "--max-count=1", base <> "..HEAD"] ""
+    if null commits
+        then putStrLn "Done: no branch commits remain"
+        else firstCommitInPathTo base >>=
+            \case
+            Nothing -> putStrLn "Done"
+            Just commit -> do
+                putStrLn ("Rebasing over " <> commit)
+                spawnCommand ("git rebase " <> commit) >>= waitForProcess
+                    >>= (`when` subRebase base) . (== ExitSuccess)
 
 allConflictsFixed :: IO Bool
 allConflictsFixed =
