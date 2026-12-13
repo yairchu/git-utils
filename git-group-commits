@@ -1,0 +1,84 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: git-group-commits <base> <branch-name>'
+    printf '%s\n' 'Group commits on the current branch since the given ancestor using a temporary branch.'
+}
+
+die() {
+    printf 'git-group-commits: %s\n' "$*" >&2
+    exit 1
+}
+
+if [ "$#" -eq 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
+    usage
+    exit 0
+fi
+
+if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
+    usage >&2
+    exit 2
+fi
+
+branch=$(git symbolic-ref -q HEAD) || die 'check out a branch first'
+case "$branch" in
+    refs/heads/*) ;;
+    *) die 'HEAD must point to a local branch' ;;
+esac
+
+for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply rebase-merge sequencer BISECT_START; do
+    state_path=$(git rev-parse --git-path "$state")
+    [ ! -e "$state_path" ] || die "finish the Git operation in progress ($state) first"
+done
+
+# Use the original objects even when local replacement refs are configured.
+export GIT_NO_REPLACE_OBJECTS=1
+tip=$(git rev-parse --verify -q "$branch^{commit}") || die 'the current branch has no commit'
+base=$(git rev-parse --verify -q --end-of-options "$1^{commit}") ||
+    die "could not resolve base commit: $1"
+[ "$base" != "$tip" ] || die 'base must precede the current tip'
+git merge-base --is-ancestor "$base" "$tip" ||
+    die "base is not an ancestor of the current tip: $1"
+
+topic=$2
+topic_ref=refs/heads/$topic
+git check-ref-format "$topic_ref" || die "invalid temporary branch name: $topic"
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/git-group-commits.XXXXXXXX")
+worktree=$scratch/worktree
+branch_created=
+worktree_created=
+
+cleanup() {
+    status=$?
+    if [ -n "$worktree_created" ]; then
+        git worktree remove --force "$worktree" || status=1
+    fi
+    if [ -n "$branch_created" ]; then
+        git update-ref --no-deref -d "$topic_ref" "$tip" || status=1
+    fi
+    rmdir "$scratch" || status=1
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+git branch --no-track -- "$topic" "$tip"
+branch_created=yes
+[ "$(git rev-parse --symbolic-full-name --verify "$topic")" = "$topic_ref" ] ||
+    die "temporary branch name is ambiguous: $topic"
+
+git worktree add --detach "$worktree" "$base" >&2
+worktree_created=yes
+
+# Keep the destination visible even when Git would normally omit it.
+git -C "$worktree" -c merge.suppressDest= merge --no-ff --no-edit \
+    --into-name="${branch#refs/heads/}" -- "$topic" >&2
+merge=$(git -C "$worktree" rev-parse HEAD)
+[ "$(git show -s --format=%P "$merge")" = "$base $tip" ] ||
+    die 'merge did not produce the expected parents'
+[ "$(git rev-parse "$merge^{tree}")" = "$(git rev-parse "$tip^{tree}")" ] ||
+    die 'merge did not preserve the original tip tree'
+
+git update-ref --no-deref -m "group commits as $topic" "$branch" "$merge" "$tip"
+printf '%s\n' "$merge"

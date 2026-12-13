@@ -1,6 +1,24 @@
 # git-utils
 Small helpers for using git
 
+## `git-group-commits`
+
+On the branch you want to update, pass the commit immediately before the group
+and an unused local branch name for the grouped commits:
+
+```sh
+./git-group-commits HEAD~3 fixes
+```
+
+Git merges the temporary branch at the old tip into the base commit using
+`git merge --no-ff --no-edit`. On `main`, Git generates
+`Merge branch 'fixes' into main`. You can edit the message afterward with
+`git commit --amend --only`.
+
+The current branch advances by fast-forward, preserving the original commit
+hashes and any staged or unstaged changes. The temporary branch and worktree
+are removed. Use `git log --first-parent` to see the group as one entry.
+
 ## `sub-rebase`
 
 Rebase gradually: replay branch commits over newer commits on target branch, to handle the conflicts in smaller units.
